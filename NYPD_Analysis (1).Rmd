@@ -1,0 +1,114 @@
+---
+title: "NYPD Shooting Incidents"
+author: "Data Analysis"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(lubridate)
+```
+
+## Data
+
+Download the NYPD Shooting Incident data directly from NYC OpenData:
+
+```{r load-data}
+url <- "https://data.cityofnewyork.us/api/views/833y-fsy8/rows.csv?accessType=DOWNLOAD"
+data <- read_csv(url, show_col_types = FALSE)
+
+# Basic cleanup
+data <- data %>%
+  mutate(
+    OCCUR_DATE = mdy(OCCUR_DATE),
+    year = year(OCCUR_DATE),
+    fatal = STATISTICAL_MURDER_FLAG == 1
+  )
+
+cat("Total incidents:", nrow(data), "\n")
+cat("Fatal:", sum(data$fatal), "(", 
+    round(mean(data$fatal)*100, 1), "%)\n")
+cat("Years:", min(data$year), "-", max(data$year), "\n")
+```
+
+## By Borough
+
+```{r boro}
+data %>%
+  group_by(BORO_NM) %>%
+  summarise(
+    incidents = n(),
+    fatal = sum(fatal),
+    fatality_rate = round(mean(fatal)*100, 1)
+  ) %>%
+  arrange(desc(incidents))
+```
+
+## By Year
+
+```{r year}
+data %>%
+  group_by(year) %>%
+  summarise(
+    incidents = n(),
+    fatal = sum(fatal)
+  ) %>%
+  ggplot(aes(x = year, y = incidents)) +
+  geom_line() +
+  geom_point() +
+  labs(title = "Incidents Over Time", x = "Year", y = "Count") +
+  theme_minimal()
+```
+
+## Victim Demographics
+
+```{r demo}
+data %>%
+  filter(!is.na(VIC_RACE)) %>%
+  group_by(VIC_RACE) %>%
+  summarise(
+    count = n(),
+    pct = round(n()/nrow(.) * 100, 1)
+  ) %>%
+  arrange(desc(count))
+```
+
+## Fatality by Borough
+
+```{r fatality-viz}
+data %>%
+  group_by(BORO_NM) %>%
+  summarise(
+    fatal = sum(fatal),
+    total = n(),
+    rate = mean(fatal) * 100
+  ) %>%
+  ggplot(aes(x = reorder(BORO_NM, -rate), y = rate)) +
+  geom_col(fill = "#2c3e50") +
+  geom_text(aes(label = round(rate, 1)), vjust = -0.3) +
+  labs(title = "Fatality Rate by Borough", x = "Borough", y = "% Fatal") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+## Predicting Fatal Outcomes
+
+Logistic regression to predict fatality based on victim age and sex:
+
+```{r model}
+# Prepare data
+model_data <- data %>%
+  filter(!is.na(VIC_AGE), !is.na(VIC_SEX)) %>%
+  mutate(
+    vic_age_numeric = as.numeric(VIC_AGE)
+  ) %>%
+  filter(vic_age_numeric > 0 & vic_age_numeric < 100)
+
+# Fit logistic regression
+fit <- glm(fatal ~ vic_age_numeric + VIC_SEX, 
+           data = model_data, family = binomial)
+
+summary(fit)
+```
